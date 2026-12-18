@@ -1,0 +1,87 @@
+@import url('https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700;800&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 36px;
+  --text-4xl: 36px;
+  --text-4xl--line-height: 40px;
+  --font-display: "Sora", system-ui, sans-serif;
+}
+
+:root {
+  color-scheme: light dark;
+  --bg: #edf0f5;
+  --surface: #ffffff;
+  --surface2: #f4f6fa;
+  --text: #0a1526;
+  --dim: #55677f;
+  --border: #d7dfea;
+  --accent: #d95404;
+  --brand: #f96d00;
+  --brand-soft: #fff1e6;
+  --on-accent: #ffffff;
+  --ink: #04101f;
+  --lime: #4d7c0f;
+  --lime-bg: #ecfccb;
+  --amber: #b45309;
+  --amber-bg: #fef3c7;
+  --rose: #be123c;
+  --rose-bg: #ffe4e6;
+  --radius: 14px;
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface2);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #060d18;
+    --surface: #0d1a2c;
+    --surface2: #122238;
+    --text: #eef2f9;
+    --dim: #93a4bd;
+    --border: #21344f;
+    --accent: #fb8b2c;
+    --brand: #fb8b2c;
+    --brand-soft: #2c1a08;
+    --on-accent: #1c0e02;
+    --ink: #030b16;
+    --lime: #a3e635;
+    --lime-bg: #243310;
+    --amber: #fbbf24;
+    --amber-bg: #33250a;
+    --rose: #fb7185;
+    --rose-bg: #3a1220;
+  }
+}
+
+@layer base {
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2.25rem;
+  }
+  body { font-family: system-ui, -apple-system, sans-serif; }
+}
+
+@media print {
+  .no-print { display: none !important; }
+  body { background: #fff !important; }
+}
+
+/* Safe-area (substitui o plugin tailwindcss-safe-area usado dentro do Muse) */
+.pt-safe { padding-top: env(safe-area-inset-top, 0px); }
+.pb-safe { padding-bottom: env(safe-area-inset-bottom, 0px); }

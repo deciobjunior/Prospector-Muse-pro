@@ -1,0 +1,7 @@
+CREATE TABLE presentations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  lead_id INTEGER NOT NULL UNIQUE,
+  stage TEXT NOT NULL DEFAULT '',
+  payload TEXT NOT NULL,
+  generated_at INTEGER NOT NULL
+);
