@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dr. Gustavo Rocha — Aceleradora.i</title>
+<style>
+  :root{--navy:#0a1f3d;--navy2:#10294e;--orange:#ff7a1a;--ink:#eaf1fb;--muted:#a9bcd8;--card:#132f57;--line:#24436e}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--navy);color:var(--ink);min-height:100vh;display:flex;flex-direction:column}
+  header{display:flex;justify-content:space-between;align-items:center;padding:18px 28px;border-bottom:1px solid var(--line)}
+  .logo{font-weight:800;font-size:20px;letter-spacing:.2px}.logo span{color:var(--orange)}
+  .tools{display:flex;gap:10px}
+  button{background:transparent;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:7px 14px;font-size:13px;cursor:pointer}
+  button.on{color:#fff;border-color:var(--orange);background:rgba(255,122,26,.15)}
+  main{flex:1;display:flex;align-items:center;justify-content:center;padding:36px 24px}
+  .slide{max-width:980px;width:100%}
+  .kicker{color:var(--orange);font-weight:700;text-transform:uppercase;letter-spacing:2px;font-size:13px;margin-bottom:14px}
+  h1{font-size:clamp(34px,6vw,58px);line-height:1.08;margin-bottom:18px}
+  .lead{font-size:clamp(17px,2.4vw,22px);color:var(--muted);line-height:1.5;max-width:780px}
+  .big{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:16px;margin:34px 0}
+  .big .n{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:26px}
+  .big .v{font-size:52px;font-weight:800;line-height:1}
+  .big .danger .v{color:var(--orange)}
+  .big .l{color:var(--muted);margin-top:10px;font-size:15px}
+  ul{margin:22px 0 0 20px;line-height:1.65;color:var(--muted);font-size:17px}
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;margin-top:28px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:22px}
+  .card h3{font-size:18px;margin-bottom:9px}
+  .card p{color:var(--muted);line-height:1.55;font-size:15px}
+  .notes{display:none;margin-top:30px;border-left:4px solid var(--orange);background:rgba(255,122,26,.08);border-radius:0 14px 14px 0;padding:18px 22px;line-height:1.6;color:#ffd9bd;font-size:15px}
+  body.presenter .notes{display:block}
+  .notes b{color:var(--orange)}
+  footer{display:flex;justify-content:space-between;align-items:center;padding:16px 28px;border-top:1px solid var(--line);color:var(--muted);font-size:14px}
+  .nav{display:flex;gap:10px;align-items:center}
+  .nav button{font-size:18px;padding:8px 18px;color:#fff}
+  .tag{display:inline-block;background:rgba(255,122,26,.15);color:var(--orange);border:1px solid var(--orange);border-radius:999px;padding:4px 12px;font-size:12px;font-weight:700;margin-bottom:12px}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">aceleradora<span>.i</span></div>
+  <div class="tools">
+    <button id="btnNotes" onclick="document.body.classList.toggle('presenter');this.classList.toggle('on')">Notas do apresentador</button>
+    <button id="btnObj" onclick="toggleObj(this)">Objeções (interno)</button>
+  </div>
+</header>
+<main><section class="slide" id="slide"></section></main>
+<footer>
+  <div id="counter"></div>
+  <div class="nav"><button onclick="move(-1)">←</button><button onclick="move(1)">→</button></div>
+</footer>
+<script>
+const slides = [
+ {kicker:"Aceleradora.i · apresentação executiva",title:"Dr. Gustavo Rocha",lead:"Harmonização (autônomo premium) · Campinas · @drgustavorocha",bullets:["Primeiro entender. Depois construir."],notes:{say:"Abertura curta e pessoal: “Gustavo, obrigado pelo tempo. Em poucos minutos eu mostro o que observei na sua presença digital, o que isso pode estar custando e como resolveríamos — sem compromisso. No fim, você fica com o mapa, feche ou não.” Não venda ainda; prometa clareza.",time:"1 min",transition:"“Começando pelo que qualquer pessoa vê de fora, hoje…”"}},
+ {kicker:"O que observamos",title:"Reputação construída. Caminho estreito.",lead:"Audiência e reputação construídas — mas o caminho até a agenda passa por um único link, e ele está quebrado.",big:[{v:"12.193",l:"seguidores no Instagram"},{v:"+1.000",l:"pacientes (alegado na bio)"},{v:"0",l:"site próprio",danger:true},{v:"1",l:"canal de agendamento — e quebrado",danger:true}],bullets:["Números públicos do perfil e verificação da presença digital (bio + busca web)."],notes:{say:"Leia os números bons primeiro — reconheça a conquista antes de apontar o problema. Depois pause nos números em laranja: são o gargalo. Deixe o silêncio trabalhar; quem nomeia o problema é o cliente, não você.",time:"2 min",transition:"“Isso não é impressão minha — deixa eu te mostrar o que foi verificado.”"}},
+ {kicker:"Evidência da dor",title:"Fato, não achismo",bullets:["Sinal observado: captação concentrada num único link de WhatsApp quebrado; sem canal próprio para procedimentos e pré-qualificação.","Presença digital verificada: bio com único link de WhatsApp, malformado (5555 antes do número); busca web nome + Campinas só retorna listagem local com Instagram — os sites homônimos são de profissionais de São Paulo.","O negócio por trás: 12,2 mil seguidores, bio alega +1.000 pacientes, procedimentos premium, endereço nobre — demanda e posicionamento existem; falta o caminho."],cards:[["Audiência","12.193 seguidores · 320 posts"],["Caminho de contato","Link de WhatsApp da bio malformado"],["Atendimento","WhatsApp 100% manual, sem pré-qualificação"],["Agenda","Depende de quem responde — e de responder a tempo"]],notes:{say:"Se possível, abra o Instagram dele ao vivo e clique no link da bio na frente dele. Ver o link falhar vale mais que qualquer slide. Pergunte: “Você sabia que esse link estava assim? Quantas pessoas você acha que desistiram aí?”",time:"3 min",transition:"“E o que esse caminho estreito custa no dia a dia?”"}},
+ {kicker:"Impacto no negócio",title:"O que isso custa — em captação e em tempo",lead:"Impacto qualitativo, a partir dos fatos: os números reais da sua operação só você conhece — e é isso que mapeamos juntos.",cards:[["Um link quebrado no meio do funil","Quem decide agendar clica no único caminho disponível e encontra um link malformado. Parte dessas pessoas não volta para tentar de novo — e esse vazamento é invisível, porque ninguém avisa que desistiu."],["Invisível para quem busca no Google em Campinas","Quem procura o serviço na cidade encontra concorrentes com página própria e, no máximo, um perfil de Instagram. A reputação construída no conteúdo não aparece onde a decisão de compra começa."],["Captação 100% manual, sem pré-qualificação","Cada interessado vira uma conversa do zero no WhatsApp: preço, horário, endereço, dúvidas repetidas. Sem página de procedimentos e sem triagem, a equipe gasta tempo com quem ainda nem sabe se é o perfil certo."],["Audiência grande, ativo emprestado","12.193 seguidores vivem numa plataforma que não é sua: alcance, link e regras mudam sem aviso. Sem canal próprio, não há base para remarketing, retorno de pacientes ou campanhas."]],notes:{say:"Não invente valor financeiro. Faça o cliente calcular: “Quantos interessados por semana chegam pelo WhatsApp? Quanto tempo da equipe vai em preço, horário e endereço? Se 2 ou 3 por mês desistem no caminho, o que isso representa num procedimento premium?” Deixe ele dizer o número.",time:"3 min",transition:"“Agora imagina esse mesmo funil, mas com caminho próprio…”"}},
+ {kicker:"Como poderia ser",title:"O mesmo funil, com caminho próprio",bullets:["O Instagram continua sendo a vitrine de conteúdo — a página própria vira a porta de entrada que você controla."],cards:[["1. Ser encontrado","Quem busca em Campinas no Google — e quem vem do Instagram — encontra uma página sua, com procedimentos, credenciais e prova social."],["2. Entender antes de chamar","Procedimentos, indicações e diferenciais explicados: o interessado chega sabendo o que quer, não perguntando do zero."],["3. Agendar sem atrito","Caminho direto de agendamento com pré-qualificação organizada — o WhatsApp recebe quem já está pronto para conversar."],["4. Não perder ninguém","Lembretes, confirmações e retornos automáticos sobre a sua base: menos falta, menos conversa esquecida, mais retorno."]],notes:{say:"Descreva o futuro na rotina dele, não em tecnologia: “Sua equipe para de responder o básico e passa a atender quem já quer agendar.” Pergunte de calibragem: “Dessas quatro etapas, qual faria mais diferença hoje?” A resposta dele define o escopo.",time:"2–3 min",transition:"“É exatamente isso que a gente constrói — em camadas, começando pelo essencial.”"}},
+ {kicker:"Solução proposta",title:"Começamos pela Vitrine",lead:"Página própria com procedimentos e agendamento — e automação em seguida. Sem preço de prateleira: valor e prazo saem do escopo que desenharmos juntos.",bullets:["Página própria com procedimentos, credenciais e caminho direto de agendamento: quem busca na cidade no Google encontra você, não só o Instagram.","Agendamento com pré-qualificação organizada, tirando do WhatsApp manual o que hoje consome a equipe.","Impulso na sequência: lembretes, confirmações e retornos automáticos sobre a base de pacientes."],cards:[["Vitrine — entrada","Site imersivo que apresenta o negócio com personalidade e leva ao agendamento. Para quem tem Instagram ativo e nenhum site próprio."],["Impulso — automação","Sistemas e automações sob medida para a rotina: lembretes, confirmações, retornos e tarefas repetidas no automático."],["Prático — assinatura","Transformar uma ideia em sistema por assinatura, quando fizer sentido evoluir para uma operação contínua."]],notes:{say:"Ancore na oferta de entrada (Vitrine) e mostre Impulso/Prático como evolução, não como pacote empurrado. Se perguntar preço aqui: “Depende do escopo — por isso o próximo passo é desenhar o mapa antes de qualquer número. Você avalia com clareza, sem surpresa.”",time:"2–3 min",transition:"“E como a gente trabalha, na prática?”"}},
+ {kicker:"Como trabalhamos",title:"Entender → construir → acompanhar",bullets:["Seu negócio, transformação com tecnologia. · aceleradorai.com.br"],cards:[["1. Entender","Mapeamos a sua rotina e onde ela trava. Você valida o mapa antes de qualquer construção."],["2. Dar forma","Escopo claro, com o que entra e o que fica para depois — para você avaliar antes de decidir."],["3. Construir","Versão para validar com você e sua equipe, ajustando no caminho. Prazo definido a partir do escopo aprovado."],["4. Acompanhar","Depois no ar, acompanhamos o uso e evoluímos: automações e melhorias conforme a operação pede."]],notes:{say:"Reforce o risco baixo: ele aprova o mapa e o escopo antes de construir; nada de projeto fechado no escuro. Não prometa prazo em dias sem escopo — “prazo a gente fecha junto, com o escopo na mão”.",time:"2 min",transition:"“Então o próximo passo é simples…”"}},
+ {kicker:"Próximos passos",title:"15 minutos para mapear a sua rotina",lead:"Sem compromisso: ao final dos 15 minutos, o mapa da rotina é seu — feche ou não.",bullets:["Você sai com o mapa da rotina e as prioridades claras.","Escopo e investimento apresentados com transparência, a partir do mapa.","Decisão no seu tempo — sem pressão e sem preço de prateleira."],notes:{say:"Feche com escolha, não com pergunta aberta: ofereça dois horários concretos ou o próximo passo combinado. Depois de perguntar, silêncio — quem fala primeiro depois do fechamento perde força. Se travar, vá ao apêndice de objeções (apoio interno).",time:"1–2 min",transition:"“Qual dos dois horários funciona melhor para você?”"}}
+];
+const objections = [
+ ["“Já tenho Instagram e WhatsApp, funciona bem.”","E funciona mesmo — 12.193 seguidores provam isso. A questão não é trocar o Instagram, é proteger o funil que você construiu: hoje ele depende de um único link, que está quebrado e some da busca no Google em Campinas. A página própria é a porta que você controla.","Valide primeiro, depois mostre o gargalo ao vivo (link da bio / busca no Google). Nunca desmereça o canal atual dele."],
+ ["“Não tenho tempo para isso agora.”","É justamente o sintoma que a gente resolve: o processo manual consome o tempo. O mapa leva 15 minutos da sua agenda; a construção é com a gente, com poucas decisões suas nos pontos certos.","Transforme a objeção em evidência da dor. Ofereça o menor passo possível: os 15 minutos do mapa."],
+ ["“Quanto custa?”","Depende do escopo — e eu prefiro não chutar um número que depois muda. Primeiro desenhamos o mapa da rotina e o que construir; aí apresento investimento e prazo com transparência, para você avaliar com clareza.","Nunca invente preço nem faixa sem escopo. Se insistir, volte ao valor: “antes do número, deixa eu te mostrar exatamente o que entraria”."],
+ ["“Já tentei site antes e não deu resultado.”","Acontece muito: site parado, sem caminho de agendamento e sem ligação com a rotina, vira cartão de visita caro. Aqui a página nasce ligada ao seu funil — procedimentos, pré-qualificação e automação — e a gente acompanha depois que entra no ar.","Pergunte o que falhou da outra vez (“o que aconteceu?”) e diferencie pelo processo: entender → construir → acompanhar."],
+ ["“Minha agenda já está cheia.”","Ótimo sinal — então o problema não é captar mais, é captar melhor: pré-qualificar quem chega, reduzir falta e retrabalho, e proteger a agenda de um canal único. Agenda cheia com processo manual é onde o vazamento mais custa.","Mude o ângulo de volume para qualidade/proteção. Pergunte sobre faltas, remarcação e tempo de resposta da equipe."],
+ ["“Preciso pensar / falar com alguém.”","Perfeito — decisão assim merece ser pensada. Quem mais deveria ver o mapa da rotina? Posso apresentar para vocês dois juntos em 15 minutos, e aí você decide com tudo na mão.","Descubra quem é o outro decisor e inclua na próxima conversa. Combine data de retorno antes de encerrar — “pensar” sem data vira esquecimento."]
+];
+let i = 0, showObj = false;
+function render(){
+  const el = document.getElementById('slide');
+  if(showObj){
+    el.innerHTML = '<div class="tag">APOIO INTERNO — NÃO MOSTRAR AO CLIENTE</div><div class="kicker">Quebra de objeções</div><h1>Se ele disser…</h1><div class="cards">' +
+      objections.map(o=>`<div class="card"><h3>${o[0]}</h3><p>${o[1]}</p><p style="margin-top:10px;color:#ffd9bd"><b>Dica:</b> ${o[2]}</p></div>`).join('') + '</div>';
+    document.getElementById('counter').textContent = 'Apêndice interno';
+    return;
+  }
+  const s = slides[i];
+  let h = `<div class="kicker">${s.kicker}</div><h1>${s.title}</h1>`;
+  if(s.lead) h += `<p class="lead">${s.lead}</p>`;
+  if(s.big) h += '<div class="big">' + s.big.map(n=>`<div class="n ${n.danger?'danger':''}"><div class="v">${n.v}</div><div class="l">${n.l}</div></div>`).join('') + '</div>';
+  if(s.bullets) h += '<ul>' + s.bullets.map(b=>`<li>${b}</li>`).join('') + '</ul>';
+  if(s.cards) h += '<div class="cards">' + s.cards.map(c=>`<div class="card"><h3>${c[0]}</h3><p>${c[1]}</p></div>`).join('') + '</div>';
+  if(s.notes) h += `<div class="notes"><b>Notas do apresentador · ${s.notes.time}</b><br>${s.notes.say}<br><br><b>Transição:</b> ${s.notes.transition}</div>`;
+  el.innerHTML = h;
+  document.getElementById('counter').textContent = (i+1) + ' / ' + slides.length;
+}
+function move(d){ showObj=false; document.getElementById('btnObj').classList.remove('on'); i = Math.min(slides.length-1, Math.max(0, i+d)); render(); }
+function toggleObj(btn){ showObj = !showObj; btn.classList.toggle('on', showObj); render(); }
+document.addEventListener('keydown', e=>{ if(e.key==='ArrowRight'||e.key===' ') move(1); if(e.key==='ArrowLeft') move(-1); });
+render();
+</script>
+</body>
+</html>
