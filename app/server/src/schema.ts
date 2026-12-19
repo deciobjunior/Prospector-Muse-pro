@@ -35,6 +35,10 @@ export const leads = sqliteTable("leads", {
   channel: text("channel").notNull().default(""),
   whatsapp: text("whatsapp").notNull().default(""),
   message: text("message").notNull().default(""),
+  intentType: text("intent_type").notNull().default("sem sinal"), // inauguração | contratação | agenda/lista de espera | dor postada | link quebrado | campanha | review de agendamento | palavra-chave comentada | crescimento | mentoria | sem sinal
+  intentStrength: integer("intent_strength").notNull().default(0), // 0 sem sinal · 1 morno · 2 morno-alto · 3 quente
+  intentDetectedAt: text("intent_detected_at"),
+  intentHook: text("intent_hook").notNull().default(""),
   stage: text("stage", { enum: STAGES }).notNull().default("novo"),
   notes: text("notes").notNull().default(""),
   nextStep: text("next_step").notNull().default(""),

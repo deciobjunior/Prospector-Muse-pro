@@ -50,6 +50,10 @@ export async function ensureSchema(): Promise<void> {
         channel TEXT NOT NULL DEFAULT '',
         whatsapp TEXT NOT NULL DEFAULT '',
         message TEXT NOT NULL DEFAULT '',
+        intent_type TEXT NOT NULL DEFAULT 'sem sinal',
+        intent_strength INTEGER NOT NULL DEFAULT 0,
+        intent_detected_at TEXT,
+        intent_hook TEXT NOT NULL DEFAULT '',
         stage TEXT NOT NULL DEFAULT 'novo',
         notes TEXT NOT NULL DEFAULT '',
         next_step TEXT NOT NULL DEFAULT '',
@@ -84,4 +88,19 @@ export async function ensureSchema(): Promise<void> {
     ],
     "write",
   );
+  // Migração idempotente para bancos criados antes do sinal de intenção
+  // (19/12/2026): adiciona as colunas que faltarem, sem tocar nos dados.
+  const cols = await client.execute("PRAGMA table_info(leads)");
+  const existing = new Set(cols.rows.map((r) => String(r.name)));
+  const wanted: [string, string][] = [
+    ["intent_type", "TEXT NOT NULL DEFAULT 'sem sinal'"],
+    ["intent_strength", "INTEGER NOT NULL DEFAULT 0"],
+    ["intent_detected_at", "TEXT"],
+    ["intent_hook", "TEXT NOT NULL DEFAULT ''"],
+  ];
+  for (const [name, ddl] of wanted) {
+    if (!existing.has(name)) {
+      await client.execute(`ALTER TABLE leads ADD COLUMN ${name} ${ddl}`);
+    }
+  }
 }

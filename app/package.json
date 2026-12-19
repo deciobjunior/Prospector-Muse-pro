@@ -4,7 +4,9 @@
   "private": true,
   "description": "CRM de Prospecção Aceleradora.i — ferramenta de prospecção, diagnóstico executivo e apresentação para o cliente.",
   "type": "module",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "dev": "concurrently -n api,web -c blue,orange \"npm run dev:server\" \"npm run dev:client\"",
     "dev:server": "tsx watch server/src/index.ts",
@@ -12,7 +14,10 @@
     "build": "vite build",
     "start": "NODE_ENV=production tsx server/src/index.ts",
     "seed": "tsx server/src/seed.ts",
-    "typecheck": "tsc --noEmit -p client/tsconfig.json && tsc --noEmit -p server/tsconfig.json"
+    "typecheck": "tsc --noEmit -p client/tsconfig.json && tsc --noEmit -p server/tsconfig.json",
+    "hash-password": "node scripts/hash-password.mjs",
+    "backup": "node scripts/backup.mjs",
+    "import-state": "node scripts/import-state.mjs"
   },
   "dependencies": {
     "@libsql/client": "^0.15.0",

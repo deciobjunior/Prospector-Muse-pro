@@ -1,0 +1,12 @@
+# Exemplo de bloco Caddy para o CRM — NÃO aplicado automaticamente.
+# Pré-requisitos: DNS A de prospectorpro.aceleradorai.com.br apontando para
+# o IP público da VPS e portas 80/443 abertas no firewall/security list.
+# O Caddy emite e renova o certificado HTTPS sozinho (Let's Encrypt).
+# Se a outra aplicação da VPS já usa Caddy, acrescente só este bloco ao
+# Caddyfile existente e recarregue (caddy reload) — sem mexer nos demais.
+# Ajuste a porta se CRM_HOST_PORT for diferente de 3001.
+
+prospectorpro.aceleradorai.com.br {
+	encode gzip
+	reverse_proxy 127.0.0.1:3001
+}

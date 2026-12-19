@@ -1,0 +1,40 @@
+# CRM de Prospecção Aceleradora.i na VPS Oracle.
+# Acesso web: https://prospectorpro.aceleradorai.com.br (proxy reverso na
+# frente — exemplos em deploy/). O container escuta só em 127.0.0.1 na porta
+# interna escolhida, para não colidir com a outra aplicação da VPS nem
+# expor o CRM direto na internet.
+#
+# Antes de subir: crie o arquivo .env ao lado deste compose (veja
+# .env.example) com CRM_PASSWORD_HASH, CRM_SESSION_SECRET e CRM_API_TOKEN.
+# Sem CRM_PASSWORD_HASH o servidor bloqueia os dados (fail-closed).
+services:
+  crm:
+    build: .
+    image: prospector-crm:latest
+    container_name: prospector-crm
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      # Porta interna do container; mude aqui e no proxy se 3001 estiver ocupada.
+      PORT: "3001"
+      HOST: "0.0.0.0"
+      DATABASE_URL: "file:./data/crm.db"
+      # Atrás de Caddy/Nginx com HTTPS:
+      TRUST_PROXY: "1"
+      COOKIE_SECURE: "true"
+      # Depois de importar os dados atuais, pode desligar o seed:
+      # SEED_ON_START: "false"
+    ports:
+      # Só localhost: quem expõe para a internet é o proxy reverso.
+      - "127.0.0.1:${CRM_HOST_PORT:-3001}:3001"
+    volumes:
+      # Banco SQLite persistente (sobrevive a rebuild/restart do container).
+      - ./data:/app/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3001/api/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3

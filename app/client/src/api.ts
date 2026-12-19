@@ -31,6 +31,10 @@ export interface Lead {
   channel: string;
   whatsapp: string;
   message: string;
+  intentType: string;
+  intentStrength: number;
+  intentDetectedAt: string | null;
+  intentHook: string;
   stage: Stage;
   notes: string;
   nextStep: string;
@@ -68,6 +72,38 @@ async function call<T>(action: string, args: unknown): Promise<T> {
   return data;
 }
 
+export interface AuthStatus {
+  authenticated: boolean;
+  authRequired: boolean;
+  devOpenAccess: boolean;
+}
+
+async function authCall(path: string, body?: unknown): Promise<Response> {
+  return fetch(path, {
+    method: body === undefined ? "GET" : "POST",
+    headers: { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+}
+
+export const auth = {
+  status: async (): Promise<AuthStatus> => {
+    const res = await authCall("/api/auth/status");
+    if (!res.ok) throw new Error("Não foi possível verificar a sessão.");
+    return (await res.json()) as AuthStatus;
+  },
+  login: async (password: string): Promise<void> => {
+    const res = await authCall("/api/auth/login", { password });
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(data.error ?? "Não foi possível entrar.");
+    }
+  },
+  logout: async (): Promise<void> => {
+    await authCall("/api/auth/logout", {});
+  },
+};
+
 export const api = {
   getState: (args: Record<string, never>) => call<CrmState>("getState", args),
   seedInitial: (args: Record<string, never>) => call<{ seeded: number }>("seedInitial", args),
@@ -82,6 +118,21 @@ export const api = {
   }) => call<{ id: number }>("addInteraction", args),
   deleteInteraction: (args: { id: number }) => call<{ ok: boolean }>("deleteInteraction", args),
   deleteLead: (args: { id: number }) => call<{ ok: boolean }>("deleteLead", args),
+  updateIntentSignal: (args: {
+    leadId?: number;
+    instagram?: string;
+    intentType: string;
+    intentStrength: number;
+    intentDetectedAt?: string | null;
+    intentHook?: string;
+  }) =>
+    call<{
+      leadId: number;
+      intentType: string;
+      intentStrength: number;
+      intentDetectedAt: string | null;
+      intentHook: string;
+    }>("updateIntentSignal", args),
   generateDiagnosis: (args: { leadId?: number; instagram?: string }) =>
     call<{ leadId: number; generatedAt: string; diagnosis: DiagnosisPayload }>("generateDiagnosis", args),
   generatePresentation: (args: { leadId?: number; instagram?: string }) =>

@@ -47,6 +47,10 @@ const leadSchema = z.object({
   channel: z.string(),
   whatsapp: z.string(),
   message: z.string(),
+  intentType: z.string(),
+  intentStrength: z.number(),
+  intentDetectedAt: z.string().nullable(),
+  intentHook: z.string(),
   stage: stageEnum,
   notes: z.string(),
   nextStep: z.string(),
@@ -82,6 +86,10 @@ const editableLead = {
   channel: z.string().max(200),
   whatsapp: z.string().max(40),
   message: z.string().max(3000),
+  intentType: z.string().trim().min(1).max(80),
+  intentStrength: z.number().int().min(0).max(3),
+  intentDetectedAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
+  intentHook: z.string().max(1000),
   stage: stageEnum,
   notes: z.string().max(4000),
   nextStep: z.string().max(500),
@@ -184,6 +192,25 @@ async function upsertPresentation(db: Db, leadId: number): Promise<{ generatedAt
   return { generatedAt, payload };
 }
 
+const INTENT_LABELS = ["sem sinal", "morno", "morno-alto", "quente"] as const;
+
+/** Registra no histórico quando o sinal de intenção de um lead muda. */
+async function logIntentChange(
+  db: Db,
+  leadId: number,
+  before: { intentType: string; intentStrength: number },
+  after: { intentType: string; intentStrength: number; intentDetectedAt: string | null },
+) {
+  if (before.intentType === after.intentType && before.intentStrength === after.intentStrength) return;
+  const detected = after.intentDetectedAt ? ` (detectado em ${after.intentDetectedAt})` : "";
+  await db.insert(schema.interactions).values({
+    leadId,
+    kind: "sinal",
+    date: after.intentDetectedAt ?? new Date().toISOString().slice(0, 10),
+    text: `Sinal de intenção: ${after.intentType} — força ${after.intentStrength} (${INTENT_LABELS[after.intentStrength] ?? ""})${detected}. Antes: ${before.intentType}, força ${before.intentStrength}.`,
+  });
+}
+
 export const actions = {
   getState: defineAction({
     description: "Retorna todos os leads e interações do CRM de prospecção.",
@@ -270,13 +297,14 @@ export const actions = {
     async handler(db, args) {
           const { id, ...fields } = args;
       const [before] = await db
-        .select({ stage: schema.leads.stage, name: schema.leads.name })
+        .select({ stage: schema.leads.stage, name: schema.leads.name, intentType: schema.leads.intentType, intentStrength: schema.leads.intentStrength })
         .from(schema.leads)
         .where(eq(schema.leads.id, id));
       await db
         .update(schema.leads)
         .set({ ...fields, updatedAt: new Date() })
         .where(eq(schema.leads.id, id));
+      if (before) await logIntentChange(db, id, before, fields);
       if (before && before.stage !== fields.stage) {
         await db.insert(schema.interactions).values({
           leadId: id,
@@ -356,6 +384,54 @@ export const actions = {
       await db.delete(schema.presentations).where(eq(schema.presentations.leadId, args.id));
       await db.delete(schema.leads).where(eq(schema.leads.id, args.id));
       return { ok: true };
+    },
+  }),
+  updateIntentSignal: defineAction({
+    description:
+      "Atualiza o sinal de intenção de um lead (tipo, força 0–3, data detectada e gancho sugerido) e registra a mudança no histórico; aceita leadId ou instagram. Use na rotina de monitoramento quando um sinal público for detectado (inauguração, contratação, agenda cheia, dor postada, link quebrado, campanha etc.).",
+    request: z.object({
+      leadId: z.number().int().positive().optional(),
+      instagram: z.string().max(80).optional(),
+      intentType: z.string().trim().min(1).max(80),
+      intentStrength: z.number().int().min(0).max(3),
+      intentDetectedAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+      intentHook: z.string().max(1000).optional(),
+    }),
+    response: z.object({
+      leadId: z.number(),
+      intentType: z.string(),
+      intentStrength: z.number(),
+      intentDetectedAt: z.string().nullable(),
+      intentHook: z.string(),
+    }),
+    async handler(db, args) {
+      let leadId = args.leadId;
+      if (!leadId && args.instagram) {
+        const handle = args.instagram.startsWith("@") ? args.instagram : `@${args.instagram}`;
+        const [found] = await db
+          .select({ id: schema.leads.id })
+          .from(schema.leads)
+          .where(eq(schema.leads.instagram, handle));
+        leadId = found?.id;
+      }
+      if (!leadId) throw new Error("Informe leadId ou instagram de um lead existente.");
+      const [before] = await db
+        .select({ intentType: schema.leads.intentType, intentStrength: schema.leads.intentStrength, intentDetectedAt: schema.leads.intentDetectedAt, intentHook: schema.leads.intentHook })
+        .from(schema.leads)
+        .where(eq(schema.leads.id, leadId));
+      if (!before) throw new Error("Lead não encontrado.");
+      const after = {
+        intentType: args.intentType,
+        intentStrength: args.intentStrength,
+        intentDetectedAt: args.intentDetectedAt === undefined ? before.intentDetectedAt : args.intentDetectedAt,
+        intentHook: args.intentHook === undefined ? before.intentHook : args.intentHook,
+      };
+      await db
+        .update(schema.leads)
+        .set({ ...after, updatedAt: new Date() })
+        .where(eq(schema.leads.id, leadId));
+      await logIntentChange(db, leadId, before, after);
+      return { leadId, ...after };
     },
   }),
   generateDiagnosis: defineAction({

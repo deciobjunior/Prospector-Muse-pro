@@ -1,6 +1,6 @@
 import { useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, type ApiResponse } from "./api";
+import { api, auth, type ApiResponse } from "./api";
 import { Diagnostico } from "./Diagnostico";
 import { Apresentacao } from "./Apresentacao";
 // Limites dos inputs espelhando a validação zod do servidor (server/src/actions.ts).
@@ -21,6 +21,8 @@ const FIELDS = {
     scoreSemSite: { type: "number", min: 0, max: 2 },
     scoreCapacidade: { type: "number", min: 0, max: 2 },
     scoreVolume: { type: "number", min: 0, max: 1 },
+    intentType: { maxLength: 80 },
+    intentHook: { maxLength: 1000 },
     pain: { maxLength: 2000 },
     noWebsite: { maxLength: 2000 },
     capacity: { maxLength: 2000 },
@@ -50,6 +52,20 @@ const stageColor = (s: Stage) => STAGES.find((x) => x.key === s)?.color ?? "#647
 const batchLabel = (b: number) => (b === 0 ? "Reserva" : `${b}ª leva`);
 const RESPONDED: Stage[] = ["respondeu", "qualificacao", "reuniao", "proposta", "fechado"];
 const CONTACTED: Stage[] = ["abordado", ...RESPONDED];
+
+const SIGNAL_TYPES = [
+  "sem sinal", "inauguração", "contratação", "agenda/lista de espera", "dor postada",
+  "link quebrado", "campanha", "review de agendamento", "palavra-chave comentada",
+  "crescimento", "mentoria",
+];
+const STRENGTH_LABEL = ["Sem sinal", "Morno", "Morno-alto", "Quente"];
+const strengthLabel = (n: number) => STRENGTH_LABEL[n] ?? `Força ${n}`;
+/** Prioridade da fila: força do sinal desc, depois pontuação desc. */
+const bySignalPriority = (a: Lead, b: Lead) =>
+  b.intentStrength - a.intentStrength ||
+  (b.score ?? -1) - (a.score ?? -1) ||
+  a.batch - b.batch ||
+  a.position - b.position;
 
 function fmtDate(iso: string | null): string {
   if (!iso) return "—";
@@ -127,9 +143,61 @@ function meetingPrep(lead: Lead): { questions: string[]; objections: { o: string
   };
 }
 
+function LoginScreen({ onLoggedIn }: { onLoggedIn: () => void }) {
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [sending, setSending] = useState(false);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setSending(true);
+    setError("");
+    try {
+      await auth.login(password);
+      onLoggedIn();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Não foi possível entrar.");
+    } finally {
+      setSending(false);
+    }
+  };
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-[var(--bg)] px-4 text-[var(--text)]">
+      <form onSubmit={submit} className="w-full max-w-sm rounded-3xl bg-[var(--surface)] p-6 shadow-sm">
+        <p className="text-xs font-semibold uppercase tracking-widest text-[#fb8b2c]">Aceleradora.i · SDR</p>
+        <h1 className="mt-1 text-2xl font-extrabold">Prospecção &amp; CRM</h1>
+        <p className="mt-1 text-sm text-[var(--dim)]">Área restrita. Digite sua senha para acessar os leads.</p>
+        <label className="mt-5 block text-sm font-semibold" htmlFor="crm-password">Senha</label>
+        <input
+          id="crm-password"
+          type="password"
+          autoComplete="current-password"
+          required
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2.5 outline-none focus:border-[#f96d00]"
+        />
+        {error && <p role="alert" className="mt-3 rounded-xl bg-[var(--rose-bg)] px-3 py-2 text-sm text-[var(--rose)]">{error}</p>}
+        <button
+          type="submit"
+          disabled={sending}
+          className="mt-5 w-full rounded-full bg-[#f96d00] px-4 py-2.5 font-bold text-white hover:bg-[#e05f00] disabled:opacity-60"
+        >
+          {sending ? "Entrando…" : "Entrar"}
+        </button>
+      </form>
+    </div>
+  );
+}
+
 export function App() {
   const queryClient = useQueryClient();
-  const state = useQuery({ queryKey: ["state"], queryFn: () => api.getState({}) });
+  const authStatus = useQuery({ queryKey: ["auth"], queryFn: auth.status });
+  const loggedIn = authStatus.data?.authenticated === true;
+  const state = useQuery({
+    queryKey: ["state"],
+    queryFn: () => api.getState({}),
+    enabled: loggedIn,
+  });
   const [tab, setTab] = useState<"painel" | "leads" | "metodo">("painel");
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [dossierId, setDossierId] = useState<number | null>(null);
@@ -137,6 +205,8 @@ export function App() {
   const [presId, setPresId] = useState<number | null>(null);
   const [creating, setCreating] = useState(false);
   const [stageFilter, setStageFilter] = useState<string>("");
+  const [signalFilter, setSignalFilter] = useState<string>("");
+  const [leadSort, setLeadSort] = useState<"leva" | "prioridade" | "pontuacao" | "nome">("leva");
   const [notice, setNotice] = useState("");
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ["state"] });
@@ -155,6 +225,26 @@ export function App() {
     setStageFilter(stage);
     setTab("leads");
   };
+  const goSignalQueue = () => {
+    setStageFilter("novo");
+    setSignalFilter("1");
+    setLeadSort("prioridade");
+    setTab("leads");
+  };
+
+  if (authStatus.isPending) {
+    return <p className="py-16 text-center text-[var(--dim)]">Verificando sessão…</p>;
+  }
+  if (!loggedIn) {
+    return (
+      <LoginScreen
+        onLoggedIn={() => {
+          queryClient.invalidateQueries({ queryKey: ["auth"] });
+          queryClient.invalidateQueries({ queryKey: ["state"] });
+        }}
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
@@ -171,6 +261,20 @@ export function App() {
                 {leads.filter((l) => RESPONDED.includes(l.stage)).length} responderam
               </p>
             </div>
+            <div className="flex items-center gap-2">
+            {authStatus.data?.authRequired && (
+              <button
+                type="button"
+                onClick={async () => {
+                  await auth.logout();
+                  queryClient.clear();
+                  queryClient.invalidateQueries({ queryKey: ["auth"] });
+                }}
+                className="rounded-full bg-white/10 px-4 py-2 text-sm font-semibold text-slate-200 hover:bg-white/20"
+              >
+                Sair
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setCreating(true)}
@@ -178,6 +282,7 @@ export function App() {
             >
               + Novo lead
             </button>
+            </div>
           </div>
           <nav aria-label="Seções" className="flex gap-1 pb-3">
             {(
@@ -225,13 +330,17 @@ export function App() {
           <EmptyState onSeeded={invalidate} onError={onError} onCreate={() => setCreating(true)} />
         )}
         {state.data && leads.length > 0 && tab === "painel" && (
-          <Painel leads={leads} diagnoses={diagnoses} presentations={presentations} onOpen={setSelectedId} onStage={goLeads} onDiagnostico={setDiagId} onApresentacao={setPresId} />
+          <Painel leads={leads} diagnoses={diagnoses} presentations={presentations} onOpen={setSelectedId} onStage={goLeads} onSignalQueue={goSignalQueue} onDiagnostico={setDiagId} onApresentacao={setPresId} />
         )}
         {state.data && leads.length > 0 && tab === "leads" && (
           <LeadsView
             leads={leads}
             stageFilter={stageFilter}
             setStageFilter={setStageFilter}
+            signalFilter={signalFilter}
+            setSignalFilter={setSignalFilter}
+            sort={leadSort}
+            setSort={setLeadSort}
             onOpen={setSelectedId}
             onError={onError}
             invalidate={invalidate}
@@ -301,7 +410,8 @@ function blankLead(): Lead {
     id: 0, batch: 0, position: 999, name: "", segment: "", city: "", instagram: "", followers: null,
     igInfo: "", decisionMaker: "", score: null, scoreDor: null, scoreDono: null, scoreSemSite: null,
     scoreCapacidade: null, scoreVolume: null, noWebsite: "", pain: "", capacity: "", channel: "Direct Instagram",
-    whatsapp: "", message: "", stage: "novo", notes: "", nextStep: "", nextStepDate: null,
+    whatsapp: "", message: "", intentType: "sem sinal", intentStrength: 0, intentDetectedAt: null,
+    intentHook: "", stage: "novo", notes: "", nextStep: "", nextStepDate: null,
     contactedAt: null, meetingAt: null,
   };
 }
@@ -328,7 +438,7 @@ function EmptyState({ onSeeded, onError, onCreate }: { onSeeded: () => void; onE
 
 /* ---------------- Painel ---------------- */
 
-function Painel({ leads, diagnoses, presentations, onOpen, onStage, onDiagnostico, onApresentacao }: { leads: Lead[]; diagnoses: State["diagnoses"]; presentations: State["presentations"]; onOpen: (id: number) => void; onStage: (s: string) => void; onDiagnostico: (id: number) => void; onApresentacao: (id: number) => void }) {
+function Painel({ leads, diagnoses, presentations, onOpen, onStage, onSignalQueue, onDiagnostico, onApresentacao }: { leads: Lead[]; diagnoses: State["diagnoses"]; presentations: State["presentations"]; onOpen: (id: number) => void; onStage: (s: string) => void; onSignalQueue: () => void; onDiagnostico: (id: number) => void; onApresentacao: (id: number) => void }) {
   const contacted = leads.filter((l) => CONTACTED.includes(l.stage));
   const responded = leads.filter((l) => RESPONDED.includes(l.stage));
   const rate = contacted.length ? Math.round((responded.length / contacted.length) * 100) : 0;
@@ -338,6 +448,9 @@ function Painel({ leads, diagnoses, presentations, onOpen, onStage, onDiagnostic
     .filter((l) => l.nextStep && l.stage !== "arquivado" && l.stage !== "fechado")
     .sort((a, b) => (a.nextStepDate ?? "9999").localeCompare(b.nextStepDate ?? "9999") || b.batch - a.batch);
   const hot = leads.filter((l) => ["respondeu", "qualificacao", "reuniao", "proposta"].includes(l.stage));
+  const signalQueue = leads.filter((l) => l.stage === "novo" && l.intentStrength > 0).sort(bySignalPriority);
+  const signalHot = signalQueue.filter((l) => l.intentStrength === 3).length;
+  const signalWarm = signalQueue.length - signalHot;
   const maxStage = Math.max(1, ...STAGES.map((s) => leads.filter((l) => l.stage === s.key).length));
 
   return (
@@ -349,6 +462,49 @@ function Painel({ leads, diagnoses, presentations, onOpen, onStage, onDiagnostic
         <Kpi label="Reuniões" value={String(meetings.length)} sub={meetings.length ? "marcadas / em fechamento" : "nenhuma marcada ainda"} />
       </section>
 
+      <section aria-label="Sinais de intenção aguardando abordagem" className="rounded-2xl bg-[var(--surface)] p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-[family-name:var(--font-display)] text-lg font-bold">📡 Sinais de intenção aguardando abordagem</h2>
+            <p className="mt-0.5 text-sm text-[var(--dim)]">
+              {signalQueue.length === 0
+                ? "Nenhum lead novo com sinal registrado ainda — a fila aparece aqui quando o monitoramento detectar um sinal (inauguração, contratação, agenda cheia, dor postada…)."
+                : `${signalHot} quente${signalHot === 1 ? "" : "s"} (força 3) · ${signalWarm} morno${signalWarm === 1 ? "" : "s"} (força 1–2), ainda não abordados. Aborde nesta ordem: sinal mais forte primeiro.`}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="rounded-2xl bg-[var(--rose-bg)] px-3.5 py-2 text-center">
+              <span className="block font-[family-name:var(--font-display)] text-2xl font-extrabold leading-none text-[var(--rose)]">{signalHot}</span>
+              <span className="text-xs font-semibold text-[var(--rose)]">quentes</span>
+            </span>
+            <span className="rounded-2xl bg-[var(--amber-bg)] px-3.5 py-2 text-center">
+              <span className="block font-[family-name:var(--font-display)] text-2xl font-extrabold leading-none text-[var(--amber)]">{signalWarm}</span>
+              <span className="text-xs font-semibold text-[var(--amber)]">mornos</span>
+            </span>
+            {signalQueue.length > 0 && (
+              <button type="button" onClick={onSignalQueue} className="rounded-full bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-[var(--on-accent)]">
+                Ver fila priorizada
+              </button>
+            )}
+          </div>
+        </div>
+        {signalQueue.length > 0 && (
+          <ol className="mt-3 space-y-2">
+            {signalQueue.slice(0, 5).map((l) => (
+              <li key={l.id}>
+                <button type="button" onClick={() => onOpen(l.id)} className="flex w-full flex-wrap items-center gap-2 rounded-xl bg-[var(--surface2)] px-3.5 py-2.5 text-left hover:ring-2 hover:ring-[var(--accent)]">
+                  <span className="font-semibold">{l.name}</span>
+                  <SignalBadge lead={l} />
+                  <ScoreBadge score={l.score} />
+                  <span className="text-xs text-[var(--dim)]">{l.city} · {batchLabel(l.batch)}</span>
+                  {l.intentHook && <span className="block w-full text-sm text-[var(--dim)]">Gancho: “{l.intentHook}”</span>}
+                </button>
+              </li>
+            ))}
+          </ol>
+        )}
+      </section>
+
       {hot.length > 0 && (
         <section aria-label="Leads quentes">
           <h2 className="font-[family-name:var(--font-display)] text-lg font-bold">🔥 Em conversa agora</h2>
@@ -357,7 +513,10 @@ function Painel({ leads, diagnoses, presentations, onOpen, onStage, onDiagnostic
               <div key={l.id} className="rounded-2xl border-2 border-[var(--brand)] bg-[var(--surface)] p-4">
                 <div className="flex items-start justify-between gap-2">
                   <p className="font-[family-name:var(--font-display)] text-lg font-extrabold">{l.name}</p>
-                  <StageBadge stage={l.stage} />
+                  <span className="flex shrink-0 flex-wrap justify-end gap-1.5">
+                    {l.intentStrength > 0 && <SignalBadge lead={l} />}
+                    <StageBadge stage={l.stage} />
+                  </span>
                 </div>
                 <p className="mt-1 text-sm text-[var(--dim)]">
                   {l.segment} · {l.city}
@@ -488,14 +647,40 @@ function ScoreBadge({ score }: { score: number | null }) {
   return <span className={`rounded-full px-2 py-0.5 text-xs font-extrabold ${cls}`}>{score}/10</span>;
 }
 
+function SignalBadge({ lead }: { lead: Lead }) {
+  const n = lead.intentStrength;
+  if (n <= 0) {
+    return <span className="rounded-full bg-[var(--surface2)] px-2 py-0.5 text-xs font-semibold text-[var(--dim)]">Sem sinal</span>;
+  }
+  const cls =
+    n === 3
+      ? "bg-[var(--rose)] text-white"
+      : n === 2
+        ? "bg-[var(--amber-bg)] text-[var(--amber)] ring-1 ring-[var(--amber)]"
+        : "bg-[var(--amber-bg)] text-[var(--amber)]";
+  return (
+    <span
+      className={`rounded-full px-2 py-0.5 text-xs font-extrabold ${cls}`}
+      title={`Sinal de intenção: ${lead.intentType} · força ${n}/3 (${strengthLabel(n)})${lead.intentDetectedAt ? ` · detectado em ${fmtDate(lead.intentDetectedAt)}` : ""}`}
+    >
+      {n === 3 ? "🔥 " : "📡 "}Sinal {strengthLabel(n).toLowerCase()} · {lead.intentType}
+      {lead.intentDetectedAt ? ` · ${fmtDate(lead.intentDetectedAt).slice(0, 5)}` : ""}
+    </span>
+  );
+}
+
 /* ---------------- Leads ---------------- */
 
 function LeadsView({
-  leads, stageFilter, setStageFilter, onOpen, onError, invalidate,
+  leads, stageFilter, setStageFilter, signalFilter, setSignalFilter, sort, setSort, onOpen, onError, invalidate,
 }: {
   leads: Lead[];
   stageFilter: string;
   setStageFilter: (s: string) => void;
+  signalFilter: string;
+  setSignalFilter: (s: string) => void;
+  sort: "leva" | "prioridade" | "pontuacao" | "nome";
+  setSort: (s: "leva" | "prioridade" | "pontuacao" | "nome") => void;
   onOpen: (id: number) => void;
   onError: (e: unknown) => void;
   invalidate: () => void;
@@ -512,14 +697,23 @@ function LeadsView({
 
   const filtered = leads.filter((l) => {
     const q = query.trim().toLowerCase();
-    if (q && !`${l.name} ${l.instagram} ${l.city} ${l.segment} ${l.decisionMaker}`.toLowerCase().includes(q)) return false;
+    if (q && !`${l.name} ${l.instagram} ${l.city} ${l.segment} ${l.decisionMaker} ${l.intentType} ${l.intentHook}`.toLowerCase().includes(q)) return false;
     if (batch !== "" && l.batch !== Number(batch)) return false;
     if (stageFilter && l.stage !== stageFilter) return false;
     if (city && l.city !== city) return false;
     if (segment && l.segment !== segment) return false;
     if (minScore !== "" && (l.score == null || l.score < Number(minScore))) return false;
+    if (signalFilter !== "" && l.intentStrength < Number(signalFilter)) return false;
     return true;
-  }).sort((a, b) => a.batch - b.batch || a.position - b.position);
+  }).sort((a, b) =>
+    sort === "prioridade"
+      ? bySignalPriority(a, b)
+      : sort === "pontuacao"
+        ? (b.score ?? -1) - (a.score ?? -1) || bySignalPriority(a, b)
+        : sort === "nome"
+          ? a.name.localeCompare(b.name, "pt-BR")
+          : a.batch - b.batch || a.position - b.position,
+  );
 
   const selectCls = "rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm";
 
@@ -567,6 +761,18 @@ function LeadsView({
           <option value="9">9+/10</option>
           <option value="8">8+/10</option>
         </select>
+        <select aria-label="Força mínima do sinal de intenção" value={signalFilter} onChange={(e) => setSignalFilter(e.target.value)} className={selectCls}>
+          <option value="">Qualquer sinal</option>
+          <option value="1">Sinal morno+ (força 1–3)</option>
+          <option value="2">Sinal morno-alto+ (força 2–3)</option>
+          <option value="3">Só sinal quente (força 3)</option>
+        </select>
+        <select aria-label="Ordenar leads" value={sort} onChange={(e) => setSort(e.target.value as typeof sort)} className={selectCls}>
+          <option value="leva">Ordenar: leva e posição</option>
+          <option value="prioridade">Ordenar: prioridade sinal + pontuação</option>
+          <option value="pontuacao">Ordenar: maior pontuação</option>
+          <option value="nome">Ordenar: nome (A–Z)</option>
+        </select>
       </div>
       <p className="mt-3 text-sm text-[var(--dim)]">{filtered.length} lead{filtered.length === 1 ? "" : "s"}</p>
 
@@ -579,6 +785,7 @@ function LeadsView({
               <button type="button" onClick={() => onOpen(l.id)} className="w-full rounded-2xl bg-[var(--surface)] p-4 text-left hover:ring-2 hover:ring-[var(--accent)]">
                 <span className="flex flex-wrap items-center gap-2">
                   <span className="font-bold">{l.name}</span>
+                  {l.intentStrength > 0 && <SignalBadge lead={l} />}
                   <ScoreBadge score={l.score} />
                   <StageBadge stage={l.stage} />
                   <span className="text-xs font-medium text-[var(--dim)]">{batchLabel(l.batch)}{l.position < 99 && l.batch > 0 ? ` · #${l.position}` : ""}</span>
@@ -587,6 +794,7 @@ function LeadsView({
                   {l.segment} · {l.city}{l.instagram ? ` · ${l.instagram}` : ""}{l.followers ? ` · ${fmtNum(l.followers)} seguidores` : ""}
                 </span>
                 {l.pain && <span className="mt-1.5 block text-sm">{l.pain}</span>}
+                {l.intentStrength > 0 && l.intentHook && <span className="mt-1.5 block text-sm text-[var(--dim)]">Gancho: “{l.intentHook}”</span>}
                 {l.nextStep && <span className="mt-1.5 block text-xs text-[var(--dim)]">→ {l.nextStep}{l.nextStepDate ? ` (${fmtDate(l.nextStepDate)})` : ""}</span>}
               </button>
             </li>
@@ -630,6 +838,7 @@ function KanbanCard({ lead, onOpen, onError, invalidate }: { lead: Lead; onOpen:
           <ScoreBadge score={lead.score} />
         </span>
         <span className="mt-0.5 block text-xs text-[var(--dim)]">{lead.city} · {batchLabel(lead.batch)}</span>
+        {lead.intentStrength > 0 && <span className="mt-1.5 block"><SignalBadge lead={lead} /></span>}
       </button>
       <label className="mt-2 block text-xs text-[var(--dim)]">
         Mover para
@@ -716,7 +925,7 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 
 const KIND_LABEL: Record<string, string> = {
   envio: "📤 Envio", resposta: "💬 Resposta", conferencia: "👀 Conferência",
-  followup: "↩️ Follow-up", reuniao: "🤝 Reunião", nota: "📝 Nota", etapa: "🔀 Etapa",
+  followup: "↩️ Follow-up", reuniao: "🤝 Reunião", nota: "📝 Nota", etapa: "🔀 Etapa", sinal: "📡 Sinal",
 };
 
 function LeadDetail({
@@ -778,6 +987,7 @@ function LeadDetail({
     <Sheet title={lead.name} onClose={onClose}>
       <div className="flex flex-wrap items-center gap-2">
         <StageBadge stage={lead.stage} />
+        <SignalBadge lead={lead} />
         <ScoreBadge score={lead.score} />
         <span className="text-sm text-[var(--dim)]">
           {batchLabel(lead.batch)}{lead.position < 99 && lead.batch > 0 ? ` · posição ${lead.position}` : ""} · {lead.segment} · {lead.city}
@@ -822,6 +1032,45 @@ function LeadDetail({
           <strong>Observações:</strong> {lead.notes}
         </div>
       )}
+
+      <Section title="Sinal de intenção">
+        {lead.intentStrength > 0 ? (
+          <div className="space-y-3 text-sm">
+            <div className="flex flex-wrap items-center gap-2">
+              <SignalBadge lead={lead} />
+              <span className="text-[var(--dim)]">
+                força {lead.intentStrength}/3 ({strengthLabel(lead.intentStrength)})
+                {lead.intentDetectedAt ? ` · detectado em ${fmtDate(lead.intentDetectedAt)}` : " · sem data registrada"}
+              </span>
+            </div>
+            <div className="flex items-center gap-3">
+              <span className="w-36 shrink-0">Força do sinal</span>
+              <span className="flex flex-1 gap-1" aria-label={`Força do sinal: ${lead.intentStrength} de 3`}>
+                {[0, 1, 2].map((i) => (
+                  <span key={i} className="h-2.5 flex-1 rounded" style={{ background: i < lead.intentStrength ? (lead.intentStrength === 3 ? "var(--rose)" : "var(--amber)") : "var(--border)" }} />
+                ))}
+              </span>
+              <span className="w-10 text-right font-bold">{lead.intentStrength}/3</span>
+            </div>
+            {lead.intentHook ? (
+              <div>
+                <p className="font-bold">Gancho sugerido (abertura citando o sinal)</p>
+                <blockquote className="mt-1.5 rounded-xl bg-[var(--surface2)] p-3.5 leading-relaxed">“{lead.intentHook}”</blockquote>
+                <div className="mt-2.5"><CopyButton text={lead.intentHook} label="Copiar gancho" /></div>
+              </div>
+            ) : (
+              <p className="text-[var(--dim)]">Sem gancho registrado — edite a ficha e escreva a frase de abertura que cita o sinal.</p>
+            )}
+            <p className="text-xs text-[var(--dim)]">Sinal esfria rápido: aborde citando o fato enquanto ele é recente; se passar da janela, rebaixe a força na edição da ficha.</p>
+          </div>
+        ) : (
+          <p className="text-sm text-[var(--dim)]">
+            Nenhum sinal de intenção registrado (força 0). Quando o monitoramento detectar um fato público — inauguração,
+            contratação, agenda/lista de espera, dor postada, link quebrado, campanha, review de agendamento,
+            palavra-chave comentada, crescimento ou mentoria — registre tipo, força, data e gancho em “Editar ficha”.
+          </p>
+        )}
+      </Section>
 
       <Section title="Diagnóstico">
         <dl className="space-y-3 text-sm">
@@ -952,7 +1201,10 @@ function Dossier({ lead, interactions, onClose }: { lead: Lead; interactions: In
     `Decisor: ${lead.decisionMaker || "—"}`,
     lead.meetingAt ? `Reunião: ${fmtDate(lead.meetingAt)}` : "",
     "",
-    `Sinal observado: ${lead.pain || "—"}`,
+    lead.intentStrength > 0
+      ? `Sinal de intenção: ${lead.intentType} — força ${lead.intentStrength}/3 (${strengthLabel(lead.intentStrength)})${lead.intentDetectedAt ? `, detectado em ${fmtDate(lead.intentDetectedAt)}` : ""}${lead.intentHook ? `\nGancho: “${lead.intentHook}”` : ""}`
+      : "",
+    `Sinal de dor observado: ${lead.pain || "—"}`,
     `Sem site (verificação): ${lead.noWebsite || "—"}`,
     `Capacidade: ${lead.capacity || "—"}`,
     lead.score != null ? `Pontuação: ${lead.score}/10 (dor ${lead.scoreDor ?? "—"} · dono ${lead.scoreDono ?? "—"} · sem site ${lead.scoreSemSite ?? "—"} · capacidade ${lead.scoreCapacidade ?? "—"} · volume ${lead.scoreVolume ?? "—"})` : "",
@@ -980,6 +1232,16 @@ function Dossier({ lead, interactions, onClose }: { lead: Lead; interactions: In
         <dl className="mt-4 space-y-3 text-sm">
           {lead.decisionMaker && <div><dt className="font-bold">Decisor</dt><dd>{lead.decisionMaker}</dd></div>}
           {lead.meetingAt && <div><dt className="font-bold">Reunião</dt><dd>{fmtDate(lead.meetingAt)}</dd></div>}
+          {lead.intentStrength > 0 && (
+            <div>
+              <dt className="font-bold">Sinal de intenção</dt>
+              <dd>
+                <SignalBadge lead={lead} />{" "}
+                <span className="text-[var(--dim)]">força {lead.intentStrength}/3{lead.intentDetectedAt ? ` · detectado em ${fmtDate(lead.intentDetectedAt)}` : ""}</span>
+                {lead.intentHook && <span className="mt-1 block">Gancho: “{lead.intentHook}”</span>}
+              </dd>
+            </div>
+          )}
           {lead.pain && <div><dt className="font-bold">Sinal que motivou a abordagem</dt><dd>{lead.pain}</dd></div>}
           {lead.noWebsite && <div><dt className="font-bold">Presença digital hoje</dt><dd>{lead.noWebsite}</dd></div>}
           {lead.capacity && <div><dt className="font-bold">Contexto do negócio</dt><dd>{lead.capacity}</dd></div>}
@@ -1041,7 +1303,10 @@ function LeadForm({
     score: initial.score, scoreDor: initial.scoreDor, scoreDono: initial.scoreDono,
     scoreSemSite: initial.scoreSemSite, scoreCapacidade: initial.scoreCapacidade, scoreVolume: initial.scoreVolume,
     noWebsite: initial.noWebsite, pain: initial.pain, capacity: initial.capacity, channel: initial.channel,
-    whatsapp: initial.whatsapp, message: initial.message, stage: initial.stage, notes: initial.notes,
+    whatsapp: initial.whatsapp, message: initial.message,
+    intentType: initial.intentType, intentStrength: initial.intentStrength,
+    intentDetectedAt: initial.intentDetectedAt, intentHook: initial.intentHook,
+    stage: initial.stage, notes: initial.notes,
     nextStep: initial.nextStep, nextStepDate: initial.nextStepDate, contactedAt: initial.contactedAt,
     meetingAt: initial.meetingAt,
   });
@@ -1105,6 +1370,39 @@ function LeadForm({
             <Field label="Capacidade (0–2)"><input {...FIELDS.createLead.scoreCapacidade} aria-label="Capacidade" value={v.scoreCapacidade ?? ""} onChange={(e) => set("scoreCapacidade", numOrNull(e.target.value))} className={inputCls} /></Field>
             <Field label="Volume (0–1)"><input {...FIELDS.createLead.scoreVolume} aria-label="Volume" value={v.scoreVolume ?? ""} onChange={(e) => set("scoreVolume", numOrNull(e.target.value))} className={inputCls} /></Field>
           </div>
+        </fieldset>
+
+        <fieldset className="rounded-2xl bg-[var(--surface)] p-4">
+          <legend className="px-1 text-sm font-bold">Sinal de intenção (momento certo)</legend>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Field label="Tipo de sinal">
+              <select {...FIELDS.createLead.intentType} aria-label="Tipo de sinal de intenção" value={v.intentType} onChange={(e) => set("intentType", e.target.value)} className={inputCls}>
+                {[...new Set([v.intentType, ...SIGNAL_TYPES])].map((t) => (
+                  <option key={t} value={t}>{t}</option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Força do sinal">
+              <select aria-label="Força do sinal de intenção" value={v.intentStrength} onChange={(e) => set("intentStrength", Number(e.target.value))} className={inputCls}>
+                <option value={0}>0 — sem sinal</option>
+                <option value={1}>1 — morno</option>
+                <option value={2}>2 — morno-alto</option>
+                <option value={3}>3 — quente</option>
+              </select>
+            </Field>
+            <Field label="Data detectada">
+              <input aria-label="Data em que o sinal foi detectado" type="date" value={v.intentDetectedAt ?? ""} onChange={(e) => set("intentDetectedAt", e.target.value || null)} className={inputCls} />
+            </Field>
+          </div>
+          <div className="mt-3">
+            <Field label="Gancho sugerido (frase de abertura citando o sinal)">
+              <textarea {...FIELDS.createLead.intentHook} aria-label="Gancho sugerido" rows={2} value={v.intentHook} onChange={(e) => set("intentHook", e.target.value)} className={inputCls} placeholder="Ex.: Vi que vocês inauguraram a segunda unidade em Campinas — parabéns! Com o movimento novo, o agendamento ainda é só pelo WhatsApp?" />
+            </Field>
+          </div>
+          <p className="mt-2 text-xs text-[var(--dim)]">
+            Força 3 (quente) = fato recente que cria dor agora (inaugurou, contratou, agenda lotada, dor postada, link quebrado).
+            2 = movimento claro sem urgência imediata. 1 = indício fraco. Sem fato público verificável, mantenha 0/sem sinal.
+          </p>
         </fieldset>
 
         <Field label="Sinal de dor observado"><textarea {...FIELDS.createLead.pain} aria-label="Sinal de dor" rows={2} value={v.pain} onChange={(e) => set("pain", e.target.value)} className={inputCls} placeholder="Evidência concreta, não genérica" /></Field>
@@ -1184,6 +1482,46 @@ function Metodo() {
           capacidade de pagar 0–2 · volume 0–1. “Sem site” exige verificação dupla: bio do Instagram <em>e</em> busca web
           nome+cidade — vários candidatos caem porque têm site que não aparece na bio.
         </div>
+      </section>
+
+      <section>
+        <h2 className="font-[family-name:var(--font-display)] text-lg font-bold">Prospecção por sinal de intenção — o momento certo</h2>
+        <p className="mt-2 text-sm">
+          A pontuação de precisão diz <em>quem</em> abordar; o sinal de intenção diz <em>quando</em>. Um fato público recente
+          (inauguração, contratação, agenda cheia) significa que a dor está acontecendo agora — é quando a abordagem
+          converte mais e a mensagem pode citar o fato em vez de ser genérica.
+        </p>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <div className="rounded-2xl bg-[var(--surface)] p-4 text-sm">
+            <h3 className="font-bold">Sinais que monitoramos</h3>
+            <ul className="mt-1.5 list-disc space-y-1 pl-5">
+              <li><strong>Inauguração / nova unidade</strong> — estrutura nova sem presença digital à altura.</li>
+              <li><strong>Contratação</strong> (recepção, marketing, comercial) — crescimento ou gargalo assumido.</li>
+              <li><strong>Agenda cheia / lista de espera</strong> postada — volume que o WhatsApp manual não sustenta.</li>
+              <li><strong>Dor postada</strong> — reclamação pública de rotina, falta de tempo, retrabalho.</li>
+              <li><strong>Link quebrado / agendamento falhando</strong> — paciente tentando marcar e não conseguindo.</li>
+              <li><strong>Campanha, review de agendamento, palavra-chave comentada, crescimento, mentoria</strong> — demanda sendo gerada sem funil próprio para recebê-la.</li>
+            </ul>
+          </div>
+          <div className="rounded-2xl bg-[var(--surface)] p-4 text-sm">
+            <h3 className="font-bold">Força do sinal e prioridade</h3>
+            <ul className="mt-1.5 list-disc space-y-1 pl-5">
+              <li><strong>3 — quente:</strong> fato recente que cria dor agora. Abordar primeiro, citando o fato no gancho.</li>
+              <li><strong>2 — morno-alto:</strong> movimento claro, sem urgência imediata.</li>
+              <li><strong>1 — morno:</strong> indício fraco; entra na fila depois dos fortes.</li>
+              <li><strong>0 — sem sinal:</strong> só perfil/pontuação; abordagem padrão da leva.</li>
+            </ul>
+            <p className="mt-2">
+              Fila do dia = força do sinal, depois pontuação (ordenação “prioridade sinal + pontuação” na lista de leads;
+              contagem de quentes/mornos aguardando abordagem no Painel). Sinal tem validade: passou da janela sem
+              abordar, rebaixe a força em vez de citar fato velho.
+            </p>
+          </div>
+        </div>
+        <p className="mt-2 text-sm text-[var(--dim)]">
+          Regra de honestidade: só registra sinal com fato público verificável (post, bio, review, link testado) e data
+          detectada. Sem fato, força 0 — nunca inventar sinal para “aquecer” um lead.
+        </p>
       </section>
 
       <section>
