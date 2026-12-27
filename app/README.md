@@ -2,7 +2,9 @@
 
 Ferramenta de prospecção e CRM da Aceleradora.i: painel do funil, leads em
 lista/kanban, ficha com diagnóstico detalhado, diagnóstico executivo visual
-(big numbers, evidência da dor, impacto, solução) e apresentação em slides
+(big numbers, evidência da dor, impacto, solução), apresentação em slides
+e **comentários estratégicos** (sugestões diárias de aquecimento em posts
+de leads/parceiros, com aprovação antes de publicar)
 para o cliente com notas do apresentador e quebra de objeções — tudo com a
 identidade visual da Aceleradora.i (marinho profundo + laranja).
 
@@ -155,6 +157,7 @@ app/
 │       ├── App.tsx          # Painel, leads (lista/kanban), ficha, dossiê, método
 │       ├── Diagnostico.tsx  # Diagnóstico executivo + download HTML p/ imprimir
 │       ├── Apresentacao.tsx # Slides do cliente + notas + objeções + downloads
+│       ├── Comentarios.tsx  # Comentários estratégicos: aprovar/recusar/publicar
 │       ├── api.ts           # Cliente RPC (POST /api/actions)
 │       ├── main.tsx
 │       └── theme.css        # Tokens da identidade Aceleradora.i
@@ -192,7 +195,9 @@ para as rotinas do agente.
 
 Ações: `getState`, `seedInitial`, `createLead`, `updateLead`, `setStage`,
 `addInteraction`, `deleteInteraction`, `deleteLead`, `updateIntentSignal`,
-`generateDiagnosis`, `generatePresentation`. Cada requisição é validada com zod no servidor.
+`generateDiagnosis`, `generatePresentation`, `listCommentSuggestions`,
+`createCommentSuggestion`, `updateCommentSuggestion`,
+`commentSuggestionsSummary`. Cada requisição é validada com zod no servidor.
 Mover um lead para a etapa **Reunião marcada** gera automaticamente o
 diagnóstico executivo e a apresentação dele.
 
@@ -202,6 +207,63 @@ Exemplo:
 curl -X POST http://localhost:3001/api/actions \
   -H 'content-type: application/json' -H "x-api-token: $CRM_API_TOKEN" \
   -d '{"action":"generateDiagnosis","args":{"instagram":"@drgustavorocha"}}'
+```
+
+### Comentários estratégicos (aquecimento em leads)
+
+Plano de 27/12/2026: a rotina diária sugere até 5 comentários em posts de
+trabalho de leads (novas em aquecimento, abordadas em follow-up, que
+responderam) e parceiros/distribuidores. O Decio aprova na aba
+**Comentários** da ferramenta (badge com pendentes); nada é publicado
+automaticamente. Tabela `comment_suggestions` (migração
+`drizzle/0005_comentarios_estrategicos.sql`, criada também pelo
+`ensureSchema` na inicialização — aditiva, sem tocar nos dados).
+
+Estágios: `nova_aquecimento`, `abordada_followup`, `respondeu`, `parceiro`.
+Status: `aguardando_aprovacao` → `aprovado` → `publicado` (ou `recusado`).
+`postUrl` é único: sugerir o mesmo post de novo retorna erro claro sem
+duplicar. Sem `leadId`, o servidor tenta vincular pelo `username`
+(`@handle` igual ao instagram do lead no CRM); parceiro fora do CRM fica
+com `leadId: null`. `followFirst: true` = selo "seguir primeiro" na UI.
+
+Inserir sugestão (rotina diária, com token):
+
+```bash
+curl -X POST https://prospectorpro.aceleradorai.com.br/api/actions \
+  -H 'content-type: application/json' -H "x-api-token: $CRM_API_TOKEN" \
+  -d '{"action":"createCommentSuggestion","args":{
+        "username":"dra.exemplo",
+        "stage":"abordada_followup",
+        "postUrl":"https://www.instagram.com/p/ABC123/",
+        "subject":"Post sobre agenda de janeiro",
+        "suggestedComment":"Que bom ver a agenda de janeiro aberta, doutora. Como está a procura?",
+        "followFirst":false,
+        "suggestionDate":"2026-12-28",
+        "notes":""
+      }}'
+# -> { "id": 1, "suggestion": { ... "status": "aguardando_aprovacao" } }
+```
+
+Ler aprovações / pendentes e resumo do dia:
+
+```bash
+# aprovados aguardando publicação (a rotina publica pelo navegador e marca):
+curl -X POST https://prospectorpro.aceleradorai.com.br/api/actions \
+  -H 'content-type: application/json' -H "x-api-token: $CRM_API_TOKEN" \
+  -d '{"action":"listCommentSuggestions","args":{"status":"aprovado"}}'
+
+# resumo de hoje (America/Sao_Paulo) + pendentes totais:
+curl -X POST https://prospectorpro.aceleradorai.com.br/api/actions \
+  -H 'content-type: application/json' -H "x-api-token: $CRM_API_TOKEN" \
+  -d '{"action":"commentSuggestionsSummary","args":{}}'
+```
+
+Atualizar (aprovar/recusar/publicar/editar texto):
+
+```bash
+curl -X POST https://prospectorpro.aceleradorai.com.br/api/actions \
+  -H 'content-type: application/json' -H "x-api-token: $CRM_API_TOKEN" \
+  -d '{"action":"updateCommentSuggestion","args":{"id":1,"status":"publicado"}}'
 ```
 
 ## O que mudou em relação à versão do Muse

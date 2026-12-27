@@ -77,7 +77,8 @@ app.get("/api/state", requireAuth, async (_req, res, next) => {
  * A requisição é validada com o schema zod da ação antes do handler.
  * Ações: getState, seedInitial, createLead, updateLead, setStage,
  * addInteraction, deleteInteraction, deleteLead, updateIntentSignal,
- * generateDiagnosis, generatePresentation.
+ * generateDiagnosis, generatePresentation, listCommentSuggestions,
+ * createCommentSuggestion, updateCommentSuggestion, commentSuggestionsSummary.
  * Exige login (cookie) ou token de API (header x-api-token).
  */
 app.post("/api/actions", requireAuth, async (req, res) => {

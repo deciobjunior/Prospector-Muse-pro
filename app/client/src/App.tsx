@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, auth, type ApiResponse } from "./api";
 import { Diagnostico } from "./Diagnostico";
 import { Apresentacao } from "./Apresentacao";
+import { Comentarios } from "./Comentarios";
 // Limites dos inputs espelhando a validação zod do servidor (server/src/actions.ts).
 const FIELDS = {
   addInteraction: { text: { maxLength: 3000, required: true } },
@@ -198,7 +199,12 @@ export function App() {
     queryFn: () => api.getState({}),
     enabled: loggedIn,
   });
-  const [tab, setTab] = useState<"painel" | "leads" | "metodo">("painel");
+  const commentSummary = useQuery({
+    queryKey: ["comment-summary"],
+    queryFn: () => api.commentSuggestionsSummary({}),
+    enabled: loggedIn,
+  });
+  const [tab, setTab] = useState<"painel" | "leads" | "comentarios" | "metodo">("painel");
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [dossierId, setDossierId] = useState<number | null>(null);
   const [diagId, setDiagId] = useState<number | null>(null);
@@ -289,6 +295,7 @@ export function App() {
               [
                 ["painel", "Painel"],
                 ["leads", "Leads"],
+                ["comentarios", "Comentários"],
                 ["metodo", "Método"],
               ] as const
             ).map(([key, label]) => (
@@ -302,6 +309,11 @@ export function App() {
                 }`}
               >
                 {label}
+                {key === "comentarios" && (commentSummary.data?.pendentesTotal ?? 0) > 0 && (
+                  <span className="ml-1.5 rounded-full bg-[#f96d00] px-1.5 py-0.5 text-[11px] font-extrabold text-white">
+                    {commentSummary.data?.pendentesTotal}
+                  </span>
+                )}
               </button>
             ))}
           </nav>
@@ -346,6 +358,7 @@ export function App() {
             invalidate={invalidate}
           />
         )}
+        {state.data && tab === "comentarios" && <Comentarios onError={onError} />}
         {tab === "metodo" && <Metodo />}
       </main>
 

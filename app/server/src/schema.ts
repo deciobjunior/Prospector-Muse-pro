@@ -73,3 +73,39 @@ export const presentations = sqliteTable("presentations", {
   payload: text("payload").notNull(),
   generatedAt: integer("generated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
+
+export const COMMENT_STAGES = [
+  "nova_aquecimento",
+  "abordada_followup",
+  "respondeu",
+  "parceiro",
+] as const;
+export type CommentStage = (typeof COMMENT_STAGES)[number];
+
+export const COMMENT_STATUSES = [
+  "aguardando_aprovacao",
+  "aprovado",
+  "publicado",
+  "recusado",
+] as const;
+export type CommentStatus = (typeof COMMENT_STATUSES)[number];
+
+/** Sugestões diárias de comentários estratégicos em posts de leads/parceiros
+ *  (plano de aquecimento de 27/12/2026). Nada é publicado sem aprovação. */
+export const commentSuggestions = sqliteTable("comment_suggestions", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  leadId: integer("lead_id"), // FK lógica para leads.id; null = parceiro/fora do CRM
+  username: text("username").notNull(), // sem @
+  stage: text("stage", { enum: COMMENT_STAGES }).notNull().default("nova_aquecimento"),
+  postUrl: text("post_url").notNull().unique(), // nunca sugerir o mesmo post 2x
+  subject: text("subject").notNull().default(""), // assunto/resumo do post em 1 linha
+  suggestedComment: text("suggested_comment").notNull(),
+  status: text("status", { enum: COMMENT_STATUSES }).notNull().default("aguardando_aprovacao"),
+  followFirst: integer("follow_first", { mode: "boolean" }).notNull().default(false),
+  suggestionDate: text("suggestion_date").notNull(), // YYYY-MM-DD (America/Sao_Paulo)
+  notes: text("notes").notNull().default(""),
+  approvedAt: integer("approved_at", { mode: "timestamp_ms" }),
+  publishedAt: integer("published_at", { mode: "timestamp_ms" }),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+});

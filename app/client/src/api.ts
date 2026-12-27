@@ -51,6 +51,41 @@ export interface Interaction {
   text: string;
 }
 
+
+export type CommentStage =
+  | "nova_aquecimento" | "abordada_followup" | "respondeu" | "parceiro";
+export type CommentStatus =
+  | "aguardando_aprovacao" | "aprovado" | "publicado" | "recusado";
+
+export interface CommentSuggestion {
+  id: number;
+  leadId: number | null;
+  leadName: string | null;
+  username: string;
+  stage: CommentStage;
+  postUrl: string;
+  subject: string;
+  suggestedComment: string;
+  status: CommentStatus;
+  followFirst: boolean;
+  suggestionDate: string;
+  notes: string;
+  approvedAt: string | null;
+  publishedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CommentSummary {
+  date: string;
+  total: number;
+  aguardando_aprovacao: number;
+  aprovado: number;
+  publicado: number;
+  recusado: number;
+  pendentesTotal: number;
+}
+
 export interface CrmState {
   leads: Lead[];
   interactions: Interaction[];
@@ -140,6 +175,32 @@ export const api = {
       "generatePresentation",
       args,
     ),
+  listCommentSuggestions: (args: {
+    status?: CommentStatus;
+    date?: string;
+    username?: string;
+    limit?: number;
+  }) => call<{ suggestions: CommentSuggestion[] }>("listCommentSuggestions", args),
+  createCommentSuggestion: (args: {
+    leadId?: number | null;
+    username: string;
+    stage: CommentStage;
+    postUrl: string;
+    subject?: string;
+    suggestedComment: string;
+    followFirst?: boolean;
+    suggestionDate?: string;
+    notes?: string;
+  }) => call<{ id: number; suggestion: CommentSuggestion }>("createCommentSuggestion", args),
+  updateCommentSuggestion: (args: {
+    id: number;
+    status?: CommentStatus;
+    suggestedComment?: string;
+    notes?: string;
+    followFirst?: boolean;
+  }) => call<{ ok: boolean; suggestion: CommentSuggestion }>("updateCommentSuggestion", args),
+  commentSuggestionsSummary: (args: { date?: string }) =>
+    call<CommentSummary>("commentSuggestionsSummary", args),
 };
 
 export type ApiResponse<T, K extends keyof T> =

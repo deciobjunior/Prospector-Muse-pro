@@ -1,4 +1,4 @@
-import { asc, eq } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "./db";
 import * as schema from "./schema";
@@ -210,6 +210,83 @@ async function logIntentChange(
     text: `Sinal de intenção: ${after.intentType} — força ${after.intentStrength} (${INTENT_LABELS[after.intentStrength] ?? ""})${detected}. Antes: ${before.intentType}, força ${before.intentStrength}.`,
   });
 }
+
+
+/* ---------------- Comentários estratégicos (aquecimento) ---------------- */
+
+const commentStageEnum = z.enum(schema.COMMENT_STAGES);
+const commentStatusEnum = z.enum(schema.COMMENT_STATUSES);
+
+const commentSuggestionSchema = z.object({
+  id: z.number(),
+  leadId: z.number().nullable(),
+  leadName: z.string().nullable(),
+  username: z.string(),
+  stage: commentStageEnum,
+  postUrl: z.string(),
+  subject: z.string(),
+  suggestedComment: z.string(),
+  status: commentStatusEnum,
+  followFirst: z.boolean(),
+  suggestionDate: z.string(),
+  notes: z.string(),
+  approvedAt: z.string().nullable(),
+  publishedAt: z.string().nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
+type CommentRow = typeof schema.commentSuggestions.$inferSelect;
+
+function serializeComment(row: CommentRow, leadName: string | null = null) {
+  return {
+    id: row.id,
+    leadId: row.leadId,
+    leadName,
+    username: row.username,
+    stage: row.stage,
+    postUrl: row.postUrl,
+    subject: row.subject,
+    suggestedComment: row.suggestedComment,
+    status: row.status,
+    followFirst: row.followFirst,
+    suggestionDate: row.suggestionDate,
+    notes: row.notes,
+    approvedAt: row.approvedAt?.toISOString() ?? null,
+    publishedAt: row.publishedAt?.toISOString() ?? null,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+/** Hoje em America/Sao_Paulo como YYYY-MM-DD. */
+function todaySaoPaulo(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Sao_Paulo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
+
+const usernameField = z
+  .string()
+  .trim()
+  .transform((v) => v.replace(/^@/, "").toLowerCase())
+  .pipe(z.string().regex(/^[a-z0-9._]{1,30}$/, "username inválido"));
+
+const postUrlField = z
+  .string()
+  .trim()
+  .max(500)
+  .refine((v) => {
+    try {
+      const u = new URL(v);
+      return u.protocol === "https:" && /(^|\.)instagram\.com$/.test(u.hostname);
+    } catch {
+      return false;
+    }
+  }, "postUrl deve ser uma URL https do Instagram");
 
 export const actions = {
   getState: defineAction({
@@ -478,6 +555,199 @@ export const actions = {
       if (!leadId) throw new Error("Informe leadId ou instagram de um lead existente.");
       const { generatedAt, payload } = await upsertPresentation(db, leadId);
       return { leadId, generatedAt: generatedAt.toISOString(), presentation: payload };
+    },
+  }),
+  listCommentSuggestions: defineAction({
+    description:
+      "Lista sugestões de comentários estratégicos (aquecimento em posts de leads/parceiros), mais recentes primeiro. Filtros opcionais: status, date (YYYY-MM-DD da sugestão), username e limit (padrão 100).",
+    request: z.object({
+      status: commentStatusEnum.optional(),
+      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      username: usernameField.optional(),
+      limit: z.number().int().min(1).max(500).optional(),
+    }),
+    response: z.object({ suggestions: z.array(commentSuggestionSchema) }),
+    async handler(db, args) {
+      const conds = [];
+      if (args.status) conds.push(eq(schema.commentSuggestions.status, args.status));
+      if (args.date) conds.push(eq(schema.commentSuggestions.suggestionDate, args.date));
+      if (args.username) conds.push(eq(schema.commentSuggestions.username, args.username));
+      const rows = await db
+        .select()
+        .from(schema.commentSuggestions)
+        .where(conds.length ? and(...conds) : undefined)
+        .orderBy(desc(schema.commentSuggestions.suggestionDate), desc(schema.commentSuggestions.id))
+        .limit(args.limit ?? 100);
+      const leadIds = [...new Set(rows.map((r) => r.leadId).filter((v): v is number => v != null))];
+      const names = new Map<number, string>();
+      for (const id of leadIds) {
+        const [lead] = await db
+          .select({ name: schema.leads.name })
+          .from(schema.leads)
+          .where(eq(schema.leads.id, id));
+        if (lead) names.set(id, lead.name);
+      }
+      return {
+        suggestions: rows.map((r) => serializeComment(r, r.leadId != null ? names.get(r.leadId) ?? null : null)),
+      };
+    },
+  }),
+
+  createCommentSuggestion: defineAction({
+    description:
+      "Cria uma sugestão de comentário estratégico aguardando aprovação (rotina diária de comentários). postUrl é único: repetir o mesmo post retorna erro de duplicação sem criar registro. Se leadId não vier, tenta vincular pelo username (@handle no CRM).",
+    request: z.object({
+      leadId: z.number().int().positive().nullable().optional(),
+      username: usernameField,
+      stage: commentStageEnum,
+      postUrl: postUrlField,
+      subject: z.string().trim().max(300).optional(),
+      suggestedComment: z.string().trim().min(1).max(1000),
+      followFirst: z.boolean().optional(),
+      suggestionDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      notes: z.string().max(1000).optional(),
+    }),
+    response: z.object({ id: z.number(), suggestion: commentSuggestionSchema }),
+    async handler(db, args) {
+      const postUrl = args.postUrl.replace(/\/+$/, "");
+      const [dup] = await db
+        .select({ id: schema.commentSuggestions.id, status: schema.commentSuggestions.status })
+        .from(schema.commentSuggestions)
+        .where(eq(schema.commentSuggestions.postUrl, postUrl));
+      if (dup) {
+        throw new Error(
+          `Post já sugerido antes (sugestão ${dup.id}, status ${dup.status}). Não duplicado.`,
+        );
+      }
+      let leadId = args.leadId ?? null;
+      let leadName: string | null = null;
+      if (leadId != null) {
+        const [lead] = await db
+          .select({ name: schema.leads.name })
+          .from(schema.leads)
+          .where(eq(schema.leads.id, leadId));
+        if (!lead) throw new Error("Lead não encontrado para o leadId informado.");
+        leadName = lead.name;
+      } else {
+        const [found] = await db
+          .select({ id: schema.leads.id, name: schema.leads.name })
+          .from(schema.leads)
+          .where(eq(schema.leads.instagram, `@${args.username}`));
+        if (found) {
+          leadId = found.id;
+          leadName = found.name;
+        }
+      }
+      try {
+        const [inserted] = await db
+          .insert(schema.commentSuggestions)
+          .values({
+            leadId,
+            username: args.username,
+            stage: args.stage,
+            postUrl,
+            subject: args.subject ?? "",
+            suggestedComment: args.suggestedComment,
+            status: "aguardando_aprovacao",
+            followFirst: args.followFirst ?? false,
+            suggestionDate: args.suggestionDate ?? todaySaoPaulo(),
+            notes: args.notes ?? "",
+          })
+          .returning();
+        if (!inserted) throw new Error("Não foi possível criar a sugestão.");
+        return { id: inserted.id, suggestion: serializeComment(inserted, leadName) };
+      } catch (err) {
+        if (err instanceof Error && /UNIQUE|unique/i.test(err.message)) {
+          throw new Error("Post já sugerido antes. Não duplicado.");
+        }
+        throw err;
+      }
+    },
+  }),
+
+  updateCommentSuggestion: defineAction({
+    description:
+      "Atualiza uma sugestão de comentário: status (aprovar, recusar, marcar publicado, voltar para aguardando), texto do comentário, observações e selo seguir-primeiro. Aprovar grava approvedAt; publicar grava publishedAt (e approvedAt se faltar).",
+    request: z.object({
+      id: z.number().int().positive(),
+      status: commentStatusEnum.optional(),
+      suggestedComment: z.string().trim().min(1).max(1000).optional(),
+      notes: z.string().max(1000).optional(),
+      followFirst: z.boolean().optional(),
+    }),
+    response: z.object({ ok: z.boolean(), suggestion: commentSuggestionSchema }),
+    async handler(db, args) {
+      const [before] = await db
+        .select()
+        .from(schema.commentSuggestions)
+        .where(eq(schema.commentSuggestions.id, args.id));
+      if (!before) throw new Error("Sugestão não encontrada.");
+      const now = new Date();
+      const set: Partial<CommentRow> = { updatedAt: now };
+      if (args.suggestedComment !== undefined) set.suggestedComment = args.suggestedComment;
+      if (args.notes !== undefined) set.notes = args.notes;
+      if (args.followFirst !== undefined) set.followFirst = args.followFirst;
+      if (args.status !== undefined) {
+        set.status = args.status;
+        if (args.status === "aprovado" && !before.approvedAt) set.approvedAt = now;
+        if (args.status === "publicado") {
+          set.publishedAt = before.publishedAt ?? now;
+          if (!before.approvedAt) set.approvedAt = now;
+        }
+      }
+      const [updated] = await db
+        .update(schema.commentSuggestions)
+        .set(set)
+        .where(eq(schema.commentSuggestions.id, args.id))
+        .returning();
+      if (!updated) throw new Error("Não foi possível atualizar a sugestão.");
+      let leadName: string | null = null;
+      if (updated.leadId != null) {
+        const [lead] = await db
+          .select({ name: schema.leads.name })
+          .from(schema.leads)
+          .where(eq(schema.leads.id, updated.leadId));
+        leadName = lead?.name ?? null;
+      }
+      return { ok: true, suggestion: serializeComment(updated, leadName) };
+    },
+  }),
+
+  commentSuggestionsSummary: defineAction({
+    description:
+      "Resumo das sugestões de comentários de um dia (padrão: hoje em America/Sao_Paulo): contagens por status no dia e total aguardando aprovação (todos os dias).",
+    request: z.object({
+      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    }),
+    response: z.object({
+      date: z.string(),
+      total: z.number(),
+      aguardando_aprovacao: z.number(),
+      aprovado: z.number(),
+      publicado: z.number(),
+      recusado: z.number(),
+      pendentesTotal: z.number(),
+    }),
+    async handler(db, args) {
+      const date = args.date ?? todaySaoPaulo();
+      const rows = await db
+        .select({ status: schema.commentSuggestions.status })
+        .from(schema.commentSuggestions)
+        .where(eq(schema.commentSuggestions.suggestionDate, date));
+      const pending = await db
+        .select({ id: schema.commentSuggestions.id })
+        .from(schema.commentSuggestions)
+        .where(eq(schema.commentSuggestions.status, "aguardando_aprovacao"));
+      const count = (st: string) => rows.filter((r) => r.status === st).length;
+      return {
+        date,
+        total: rows.length,
+        aguardando_aprovacao: count("aguardando_aprovacao"),
+        aprovado: count("aprovado"),
+        publicado: count("publicado"),
+        recusado: count("recusado"),
+        pendentesTotal: pending.length,
+      };
     },
   }),
 };
